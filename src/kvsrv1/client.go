@@ -13,6 +13,11 @@ type keyVersion struct {
 	version rpc.Tversion
 }
 
+type putStatus struct {
+	isDone  bool
+	sendCnt int
+}
+
 type Clerk struct {
 	clnt   *tester.Clnt
 	server string
@@ -45,8 +50,9 @@ func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
 	for {
 		ok := ck.clnt.Call(ck.server, "KVServer.Get", &args, &reply)
 		if !ok {
-			DPrintf("Call Get failed, send rpc to server %v failed", ck.server)
-			return "", 0, rpc.ErrNoKey
+			DPrintf("Call Get failed, send rpc to server %v failed, key %v", ck.server, key)
+			time.Sleep(10 * time.Millisecond)
+			continue
 		}
 		if reply.Err == rpc.ErrNoKey {
 			return "", 0, reply.Err
@@ -54,7 +60,6 @@ func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
 		if reply.Err == rpc.OK {
 			return reply.Value, reply.Version, reply.Err
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -79,14 +84,30 @@ func (ck *Clerk) Put(key, value string, version rpc.Tversion) rpc.Err {
 	// You will have to modify this function.
 	args := rpc.PutArgs{Key: key, Value: value, Version: version}
 	reply := rpc.PutReply{}
-	var sendCnt int = 0
+	DPrintf("Client Put key %v,val %v, version %v", key, value, version)
 	ck.mu.Lock()
-	ck.putMap[keyVersion{key: key, version: version}]++
-	sendCnt = ck.putMap[keyVersion{key: key, version: version}]
+	if _, ok := ck.putMap[keyVersion{key, version}]; !ok {
+		ck.putMap[keyVersion{key, version}] = 0
+	}
+	ck.putMap[keyVersion{key, version}]++
+	sendCnt := ck.putMap[keyVersion{key, version}]
 	ck.mu.Unlock()
 	ok := ck.clnt.Call(ck.server, "KVServer.Put", &args, &reply)
+
+	//defer func() {
+	//	ck.mu.Lock()
+	//	//ck.putMap[keyVersion{key, version}]--
+	//	//if status.sendCnt == 0 && status.isDone {
+	//	//	delete(ck.putMap, keyVersion{key: key, version: version})
+	//	//}
+	//	ck.mu.Unlock()
+	//}()
 	if !ok {
-		DPrintf("Call Put failed, send rpc to server %v failed", ck.server)
+		DPrintf("Call Put failed, send rpc to server %v failed, key %v,val %v, version %v", ck.server,
+			key, value, version)
+		if sendCnt == 1 {
+			return rpc.OK
+		}
 		return rpc.ErrMaybe
 	}
 
@@ -95,14 +116,6 @@ func (ck *Clerk) Put(key, value string, version rpc.Tversion) rpc.Err {
 			return rpc.ErrVersion
 		}
 		return rpc.ErrMaybe
-	}
-	if reply.Err == rpc.OK {
-		ck.mu.Lock()
-		ck.putMap[keyVersion{key: key, version: version}]--
-		if ck.putMap[keyVersion{key: key, version: version}] == 0 {
-			delete(ck.putMap, keyVersion{key: key, version: version})
-		}
-		ck.mu.Unlock()
 	}
 	return reply.Err
 }

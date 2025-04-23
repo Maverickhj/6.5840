@@ -32,23 +32,22 @@ type Lock struct {
 func MakeLock(ck kvtest.IKVClerk, l string) *Lock {
 	lk := &Lock{ck: ck, lockKey: l}
 	// You may add code here
-	lk.version = 0
-	lk.ck.Put(lk.lockKey, released, lk.version)
-	return lk
+	for {
+		err := lk.ck.Put(lk.lockKey, released, 0)
+		if err == rpc.OK || err == rpc.ErrVersion {
+			return lk
+		}
+		time.Sleep(time.Millisecond * 10)
+	}
 }
 
 func (lk *Lock) Acquire() {
 	// Your code here
 	for {
-		value, lockVersion, _ := lk.ck.Get(lk.lockKey)
-		if value == released {
-			err := lk.ck.Put(lk.lockKey, acquired, lockVersion)
-			if err == rpc.ErrMaybe && value == acquired {
-				return
-			} else if err == rpc.OK {
-				lk.mu.Lock()
-				lk.version = lockVersion + 1
-				lk.mu.Unlock()
+		value, lockVersion, err := lk.ck.Get(lk.lockKey)
+		if err == rpc.OK && value == released {
+			err = lk.ck.Put(lk.lockKey, acquired, lockVersion)
+			if err == rpc.OK || err == rpc.ErrMaybe && value == acquired {
 				return
 			}
 		}
@@ -58,20 +57,11 @@ func (lk *Lock) Acquire() {
 
 func (lk *Lock) Release() {
 	// Your code here
-	lk.mu.Lock()
-	unlockVersion := lk.version
-	lk.mu.Unlock()
 	for {
-		value, version, _ := lk.ck.Get(lk.lockKey)
-		if version == unlockVersion+1 && value == released {
-			return
-		}
-		if version == unlockVersion {
-			err := lk.ck.Put(lk.lockKey, released, version)
-			if err == rpc.OK {
-				lk.mu.Lock()
-				lk.version = version + 1
-				lk.mu.Unlock()
+		value, version, err := lk.ck.Get(lk.lockKey)
+		if err == rpc.OK && value == acquired {
+			err = lk.ck.Put(lk.lockKey, released, version)
+			if err == rpc.OK || err == rpc.ErrMaybe && value == released {
 				return
 			}
 		}
