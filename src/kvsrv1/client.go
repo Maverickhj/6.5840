@@ -2,10 +2,9 @@ package kvsrv
 
 import (
 	"6.5840/kvsrv1/rpc"
-	"6.5840/kvtest1"
-	"6.5840/tester1"
+	kvtest "6.5840/kvtest1"
+	tester "6.5840/tester1"
 )
-
 
 type Clerk struct {
 	clnt   *tester.Clnt
@@ -62,26 +61,26 @@ func (ck *Clerk) Put(key, value string, version rpc.Tversion) rpc.Err {
 		Value:   value,
 		Version: version,
 	}
-	first := true
+	uncertain := false
 	for {
 		var reply rpc.PutReply
 		ok := ck.clnt.Call(ck.server, "KVServer.Put", &args, &reply)
 		if !ok {
-			first = false
+			uncertain = true
 			continue
 		}
-		if reply.Err == rpc.OK {
+		switch reply.Err {
+		case rpc.OK:
 			return rpc.OK
-		}
-		if reply.Err == rpc.ErrVersion {
-			if first {
+		case rpc.ErrNoKey:
+			return rpc.ErrNoKey
+		case rpc.ErrVersion:
+			if !uncertain {
 				return rpc.ErrVersion
 			}
 			return rpc.ErrMaybe
+		default:
+			uncertain = true
 		}
-		if reply.Err == rpc.ErrNoKey {
-			return rpc.ErrNoKey
-		}
-		first = false
 	}
 }
